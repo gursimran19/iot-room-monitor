@@ -1,0 +1,10 @@
+.env
+firmware/room_monitor/config.h
+firmware/.pio/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+.vscode/
+.DS_Store

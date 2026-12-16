@@ -1,0 +1,90 @@
+name: room-monitor
+
+x-pipeline-env: &pipeline-env
+  MQTT_HOST: mosquitto
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: ${POSTGRES_DB:-iot}
+  POSTGRES_USER: ${POSTGRES_USER:-iot}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    ports:
+      - "1883:1883"   # the ESP32 connects here
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-iot}
+      POSTGRES_USER: ${POSTGRES_USER:-iot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  ingestor:
+    build: .
+    command: ["python", "-m", "pipeline.ingest"]
+    environment: *pipeline-env
+    depends_on:
+      postgres: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    restart: unless-stopped
+
+  transformer:
+    build: .
+    command: ["python", "-m", "pipeline.transform"]
+    environment:
+      <<: *pipeline-env
+      TRANSFORM_INTERVAL_S: ${TRANSFORM_INTERVAL_S:-60}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/room_monitor.json
+      POSTGRES_DB: ${POSTGRES_DB:-iot}
+      POSTGRES_USER: ${POSTGRES_USER:-iot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  # Optional: fake devices, for running without hardware.
+  #   docker compose --profile sim up -d
+  simulator:
+    build: .
+    profiles: ["sim"]
+    command: ["python", "-m", "simulator.simulator", "--devices", "2", "--backfill-hours", "24"]
+    environment:
+      MQTT_HOST: mosquitto
+    depends_on:
+      - mosquitto
+      - ingestor
+
+volumes:
+  mosquitto-data:
+  pg-data:
+  grafana-data:
