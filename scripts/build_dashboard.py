@@ -125,7 +125,9 @@ panel(
     "timeseries",
     "Room activity by hour (% of readings with motion)",
     """SELECT hour AS time, device_id AS metric, motion_pct AS value
-         FROM analytics.hourly_climate WHERE $__timeFilter(hour) ORDER BY 1""",
+         FROM analytics.hourly_climate WHERE hour > $__timeFrom()::timestamptz - interval '1 hour'
+           AND hour <= $__timeTo()::timestamptz
+         ORDER BY 1""",
     0,
     12,
     12,
@@ -142,7 +144,9 @@ panel(
     "timeseries",
     "Hourly average temperature",
     """SELECT hour AS time, device_id AS metric, temp_avg AS value
-         FROM analytics.hourly_climate WHERE $__timeFilter(hour) ORDER BY 1""",
+         FROM analytics.hourly_climate WHERE hour > $__timeFrom()::timestamptz - interval '1 hour'
+           AND hour <= $__timeTo()::timestamptz
+         ORDER BY 1""",
     12,
     12,
     12,

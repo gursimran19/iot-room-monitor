@@ -15,6 +15,9 @@
  *   - ArduinoJson (Benoit Blanchon) v7
  *
  * Copy config.example.h to config.h and fill in your Wi-Fi and broker details.
+ *
+ * Set SIMULATE_SENSORS to 1 in config.h to send realistic fake readings instead of
+ * reading the sensors (for testing Wi-Fi, MQTT and the pipeline without them).
  */
 
 #include <WiFi.h>
@@ -23,6 +26,10 @@
 #include <DHT.h>
 #include <time.h>
 #include "config.h"
+
+#ifndef SIMULATE_SENSORS
+#define SIMULATE_SENSORS 0
+#endif
 
 // ---------- Pins (change to match your wiring) ----------
 #define DHT_PIN        4
@@ -58,6 +65,40 @@ bool buttonStable = HIGH;
 bool buttonLastRead = HIGH;
 unsigned long buttonChangedAt = 0;
 
+// ---------- Simulated sensors (SIMULATE_SENSORS = 1) ----------
+// Daily temperature/humidity cycle plus noise, and occupancy that comes and goes.
+float simHourOfDay() {
+  // configTime() runs in UTC; shift by -6 h so the cycle follows Winnipeg time (CST)
+  float h = fmodf((float)(time(nullptr) % 86400) / 3600.0f - 6.0f, 24.0f);
+  return h < 0 ? h + 24.0f : h;
+}
+
+float simTemperature() {
+  float h = simHourOfDay();
+  return 21.0f + 1.5f * sinf((h - 9.0f) / 24.0f * 2.0f * PI) + random(-10, 11) / 40.0f;
+}
+
+float simHumidity() {
+  float h = simHourOfDay();
+  return 38.0f - 4.0f * sinf((h - 9.0f) / 24.0f * 2.0f * PI) + random(-10, 11) / 20.0f;
+}
+
+bool simMotion(unsigned long nowMs) {
+  // Called on every loop(), so the state only changes once every 10 s.
+  static bool occupied = false;
+  static bool detected = false;
+  static unsigned long lastStep = 0;
+  if (nowMs - lastStep >= 10000) {
+    lastStep = nowMs;
+    float h = simHourOfDay();
+    int enterChance = (h >= 17 || h < 1) ? 8 : 2;   // busier in the evening (%)
+    if (occupied && random(100) < 5) occupied = false;
+    else if (!occupied && random(100) < enterChance) occupied = true;
+    detected = occupied && random(100) < 90;  // a PIR misses a still person sometimes
+  }
+  return detected;
+}
+
 // ---------- Helpers ----------
 bool timeIsSynced() {
   // Anything before 2024-01-01 means NTP has not synced yet
@@ -91,8 +132,13 @@ void publishEvent(const char* type) {
 void publishTelemetry() {
   if (!mqtt.connected() || !timeIsSynced()) return;
 
+#if SIMULATE_SENSORS
+  float t = simTemperature();
+  float h = simHumidity();
+#else
   float t = dht.readTemperature();
   float h = dht.readHumidity();
+#endif
 
   JsonDocument doc;
   doc["device_id"] = DEVICE_ID;
@@ -101,7 +147,7 @@ void publishTelemetry() {
   // A failed DHT read returns NaN; send null so the pipeline can still use the motion data
   if (isnan(t)) doc["temperature_c"] = nullptr; else doc["temperature_c"] = roundf(t * 10) / 10.0;
   if (isnan(h)) doc["humidity_pct"]  = nullptr; else doc["humidity_pct"]  = roundf(h * 10) / 10.0;
-  doc["motion"] = motionSinceLastPublish || digitalRead(PIR_PIN) == HIGH;
+  doc["motion"] = motionSinceLastPublish || lastPir;
   doc["rssi"] = WiFi.RSSI();
 
   if (publishJson(topicTelemetry, doc)) {
@@ -139,7 +185,7 @@ bool connectMqtt() {
 // ---------- Arduino ----------
 void setup() {
   Serial.begin(115200);
-  pinMode(PIR_PIN, INPUT);
+  pinMode(PIR_PIN, INPUT_PULLDOWN);  // reads "no motion" if the sensor is unplugged
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   pinMode(LED_GREEN_PIN, OUTPUT);
   pinMode(LED_RED_PIN, OUTPUT);
@@ -150,6 +196,8 @@ void setup() {
   snprintf(topicStatus,    sizeof(topicStatus),    "home/%s/status",    DEVICE_ID);
 
   dht.begin();
+  randomSeed(esp_random());
+  if (SIMULATE_SENSORS) Serial.println("SIMULATE_SENSORS is on: sending fake sensor values");
   connectWiFi();
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");  // timestamps are sent in UTC
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
@@ -176,7 +224,11 @@ void loop() {
   }
 
   // PIR: publish motion edges immediately, and latch motion for the next telemetry
+#if SIMULATE_SENSORS
+  bool pir = simMotion(now);
+#else
   bool pir = digitalRead(PIR_PIN) == HIGH;
+#endif
   if (pir != lastPir) {
     lastPir = pir;
     publishEvent(pir ? "motion_start" : "motion_end");

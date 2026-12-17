@@ -294,7 +294,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "time_series",
-          "rawSql": "SELECT hour AS time, device_id AS metric, motion_pct AS value\n         FROM analytics.hourly_climate WHERE $__timeFilter(hour) ORDER BY 1"
+          "rawSql": "SELECT hour AS time, device_id AS metric, motion_pct AS value\n         FROM analytics.hourly_climate WHERE hour > $__timeFrom()::timestamptz - interval '1 hour'\n           AND hour <= $__timeTo()::timestamptz\n         ORDER BY 1"
         }
       ],
       "fieldConfig": {
@@ -335,7 +335,7 @@
           "rawQuery": true,
           "editorMode": "code",
           "format": "time_series",
-          "rawSql": "SELECT hour AS time, device_id AS metric, temp_avg AS value\n         FROM analytics.hourly_climate WHERE $__timeFilter(hour) ORDER BY 1"
+          "rawSql": "SELECT hour AS time, device_id AS metric, temp_avg AS value\n         FROM analytics.hourly_climate WHERE hour > $__timeFrom()::timestamptz - interval '1 hour'\n           AND hour <= $__timeTo()::timestamptz\n         ORDER BY 1"
         }
       ],
       "fieldConfig": {
