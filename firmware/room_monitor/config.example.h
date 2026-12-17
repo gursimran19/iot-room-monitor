@@ -12,4 +12,6 @@
 #define MQTT_PASSWORD  nullptr
 
 // Lowercase letters, digits, '-' or '_' only
-#define DEVICE_ID      "esp32-bedroom"
+#define DEVICE_ID      "esp32-sim"
+
+#define SIMULATE_SENSORS 1
